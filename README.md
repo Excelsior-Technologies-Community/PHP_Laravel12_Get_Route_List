@@ -1,59 +1,247 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# PHP_Laravel12_Get_Route_List
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
 
-## About Laravel
+---
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Step 1: Install Laravel 12
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+```bash
+composer create-project laravel/laravel PHP_Laravel12_Get_Route_List "12.*"
+```
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+**Explanation:**  
+This command installs a fresh Laravel 12 project in a folder named **PHP_Laravel12_Get_Route_List**.  
+It contains all the default Laravel folders, configuration files, and dependencies needed to build your application.
 
-## Learning Laravel
+---
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+## Step 2: Navigate to Project Directory
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+```bash
+cd PHP_Laravel12_Get_Route_List
+```
 
-## Laravel Sponsors
+**Explanation:**  
+Moves into your newly created Laravel project so you can run Artisan commands and manage the application.
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+---
 
-### Premium Partners
+## Step 3: Run the Development Server
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+```bash
+php artisan serve
+```
 
-## Contributing
+**Explanation:**  
+Starts Laravel’s built-in development server.  
+You can now open:
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```
+http://127.0.0.1:8000
+```
 
-## Code of Conduct
+to see the default Laravel welcome page.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+---
 
-## Security Vulnerabilities
+## Step 4: Create a Simple Route
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+File: `routes/web.php`
 
-## License
+```php
+// Define a simple GET route that returns a text message
+Route::get('simple-route', function () {
+    return 'This is Simple Route Example ';
+});
+```
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+**Explanation:**  
+A simple route that responds with plain text when accessed.  
+Open:
+
+```
+http://localhost:8000/simple-route
+```
+
+to view the output.
+
+---
+
+## Step 5: Route Returning a View
+
+Create view: `resources/views/index.blade.php`
+
+```html
+<h1>This is Simple Route Example </h1>
+```
+
+Add route in `routes/web.php`:
+
+```php
+// Define a route that directly returns the Blade view 'index'
+Route::view('my-route', 'index');
+```
+
+**Explanation:**  
+`Route::view()` returns a Blade file without needing a controller.  
+Access:
+
+```
+http://localhost:8000/my-route
+```
+
+---
+
+## Step 6: Route Using a Controller
+
+### Create Controller
+
+```bash
+php artisan make:controller TestController
+```
+
+**Explanation:**  
+Generates a controller class inside `app/Http/Controllers`.
+
+### Controller Method
+
+File: `app/Http/Controllers/TestController.php`
+
+```php
+<?php
+
+namespace App\Http\Controllers;
+
+class TestController extends Controller
+{
+    // This method returns the 'index' Blade view
+    public function index()
+    {
+        return view('index'); // Render resources/views/index.blade.php
+    }
+}
+```
+
+### Add Controller Route
+
+File: `routes/web.php`
+
+```php
+// Route that calls the index method of TestController
+Route::get('my-route', [TestController::class, 'index']);
+```
+
+**Explanation:**  
+This route calls the `index()` method inside the controller and displays the view.  
+Visit:
+
+```
+http://localhost:8000/my-route
+```
+
+---
+
+## Step 7: Route with Parameter
+
+### Create Controller
+
+```bash
+php artisan make:controller UserController
+```
+
+### Add Method
+
+File: `app/Http/Controllers/UserController.php`
+
+```php
+<?php
+
+namespace App\Http\Controllers;
+
+class UserController extends Controller
+{
+    // Accepts a dynamic URL parameter 'id'
+    public function show($id)
+    {
+        return 'User ID: ' . $id; // Example output: User ID: 21
+    }
+}
+```
+
+### Add Route
+
+File: `routes/web.php`
+
+```php
+// Dynamic route passing 'id' parameter to UserController@show
+Route::get('users/{id}', [UserController::class, 'show']);
+```
+
+**Explanation:**  
+A dynamic route where `{id}` is passed to the controller method.  
+Example URL:
+
+```
+http://localhost:8000/users/21
+```
+
+---
+
+## Step 8: Routes with Different HTTP Methods
+
+File: `routes/web.php`
+
+```php
+// GET route to fetch users
+Route::get('users', [UserController::class, 'index']);
+
+// POST route to create a new user
+Route::post('users', [UserController::class, 'post']);
+
+// PUT route to update existing user
+Route::put('users/{id}', [UserController::class, 'update']);
+
+// DELETE route to remove a user
+Route::delete('users/{id}', [UserController::class, 'delete']);
+```
+
+**Explanation:**  
+Laravel supports multiple HTTP methods: GET, POST, PUT, DELETE.  
+These routes demonstrate how CRUD operations work in REST APIs.
+
+---
+
+## Step 9: List All Routes
+
+```bash
+php artisan route:list
+```
+
+**Explanation:**  
+This command displays a complete list of all registered routes including:
+
+- HTTP methods  
+- URIs  
+- Route names  
+- Controllers/methods  
+- Middleware  
+
+It is useful for debugging and verifying route definitions.
+
+---
+
+## Step 10: Run the Server Again
+
+```bash
+php artisan serve
+```
+
+Open:
+
+```
+http://127.0.0.1:8000/my-route
+```
+
+<img width="1467" height="459" alt="image" src="https://github.com/user-attachments/assets/ad6f902b-d88b-42fb-aae1-496c129c6295" />
+<img width="703" height="270" alt="image" src="https://github.com/user-attachments/assets/4552cd1b-31eb-4804-8ae6-e33ff1df1558" />
+
