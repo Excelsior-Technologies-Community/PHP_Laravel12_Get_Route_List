@@ -3,25 +3,37 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\TestController;
 use App\Http\Controllers\UserController;
-
+use App\Http\Controllers\RouteListController;
+use App\Http\Controllers\ActivityLogController;
 
 Route::get('/', function () {
     return view('welcome');
 });
 
-// Define a simple GET route that returns a text message
 Route::get('simple-route', function () {
     return 'This is Simple Route Example of ItSolutionStuff.com';
-});
-# Access URL: http://localhost:8000/simple-route
+})->name('simple-route');
 
-// Define a route that directly returns the Blade view 'index'
-Route::view('my-route', 'index');
-# Access URL: http://localhost:8000/my-route
-Route::get('my-route', [TestController::class, 'index']);
+Route::get('my-route', [TestController::class, 'index'])->name('my-route');
 
+Route::view('my-view', 'index')->name('my-view');
 
-Route::get('users', [UserController::class, 'index']);
-Route::post('users', [UserController::class, 'post']);
-Route::put('users/{id}', [UserController::class, 'update']);
-Route::delete('users/{id}', [UserController::class, 'delete']);
+Route::get('route-list', [RouteListController::class, '__invoke'])
+    ->name('route-list');
+
+Route::resource('users', UserController::class)
+    ->only(['index', 'create', 'store', 'show', 'edit', 'update', 'destroy'])
+    ->withTrashed();
+
+Route::post('users/{user}/restore', [UserController::class, 'restore'])
+    ->name('users.restore');
+
+Route::get('users/search/ajax', [UserController::class, 'searchAjax'])
+    ->name('users.search.ajax');
+
+Route::get('activity-log', [ActivityLogController::class, 'index'])
+    ->name('activity.log');
+
+Route::get('activity-log/{activity}', [ActivityLogController::class, 'show'])
+    ->name('activity.log.show');
+
