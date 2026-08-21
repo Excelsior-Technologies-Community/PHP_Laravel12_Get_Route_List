@@ -18,8 +18,12 @@ Route::get('my-route', [TestController::class, 'index'])->name('my-route');
 
 Route::view('my-view', 'index')->name('my-view');
 
-Route::get('route-list', [RouteListController::class, '__invoke'])
+Route::get('route-list', [RouteListController::class, 'index'])
     ->name('route-list');
+
+Route::get('route-list/{index}', [RouteListController::class, 'show'])
+    ->whereNumber('index')
+    ->name('route-list.show');
 
 Route::resource('users', UserController::class)
     ->only(['index', 'create', 'store', 'show', 'edit', 'update', 'destroy'])
