@@ -3,14 +3,15 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 
 class RouteListController extends Controller
 {
     /**
-     * Display all application routes with
-     * statistics, advanced filtering and
-     * route health analysis.
+     * Display route dashboard.
      */
     public function index(Request $request)
     {
@@ -23,18 +24,20 @@ class RouteListController extends Controller
         */
 
         $duplicateRouteNames = collect($allRoutes)
-            ->filter(fn ($route) => !empty($route['name']))
+            ->filter(fn($route) => !empty($route['name']))
             ->groupBy('name')
-            ->filter(fn ($routes) => $routes->count() > 1)
-            ->map(fn ($routes) => $routes->count())
+            ->filter(fn($routes) => $routes->count() > 1)
+            ->map(fn($routes) => $routes->count())
             ->toArray();
 
         $duplicateRouteUris = collect($allRoutes)
             ->groupBy(function ($route) {
-                return implode('|', $route['methods']) . '|' . $route['uri'];
+                return implode('|', $route['methods'])
+                    . '|'
+                    . $route['uri'];
             })
-            ->filter(fn ($routes) => $routes->count() > 1)
-            ->map(fn ($routes) => $routes->count())
+            ->filter(fn($routes) => $routes->count() > 1)
+            ->map(fn($routes) => $routes->count())
             ->toArray();
 
         $unnamedControllerRoutes = collect($allRoutes)
@@ -45,10 +48,13 @@ class RouteListController extends Controller
             ->count();
 
         $routesWithoutMiddleware = collect($allRoutes)
-            ->filter(fn ($route) => empty($route['middleware']))
+            ->filter(
+                fn($route) => empty($route['middleware'])
+            )
             ->count();
 
-        $routeHealthIssues = count($duplicateRouteNames)
+        $routeHealthIssues =
+            count($duplicateRouteNames)
             + count($duplicateRouteUris);
 
         /*
@@ -81,15 +87,21 @@ class RouteListController extends Controller
             ),
 
             'middleware' => collect($allRoutes)
-                ->filter(fn ($route) => !empty($route['middleware']))
+                ->filter(
+                    fn($route) => !empty($route['middleware'])
+                )
                 ->count(),
 
             'named' => collect($allRoutes)
-                ->filter(fn ($route) => !empty($route['name']))
+                ->filter(
+                    fn($route) => !empty($route['name'])
+                )
                 ->count(),
 
             'closure' => collect($allRoutes)
-                ->filter(fn ($route) => $route['is_closure'])
+                ->filter(
+                    fn($route) => $route['is_closure']
+                )
                 ->count(),
 
             'unnamed_controller' => $unnamedControllerRoutes,
@@ -105,7 +117,606 @@ class RouteListController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Search Filter
+        | Apply Filters
+        |--------------------------------------------------------------------------
+        */
+
+        $routes = $this->applyFilters(
+            $allRoutes,
+            $request,
+            $duplicateRouteNames,
+            $duplicateRouteUris
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Sorting
+        |--------------------------------------------------------------------------
+        */
+
+        $sort = $request->query('sort', 'uri');
+
+        $direction = strtolower(
+            $request->query('direction', 'asc')
+        );
+
+        $allowedSorts = [
+            'uri',
+            'name',
+            'method',
+            'controller',
+        ];
+
+        if (!in_array($sort, $allowedSorts, true)) {
+            $sort = 'uri';
+        }
+
+        if (!in_array($direction, ['asc', 'desc'], true)) {
+            $direction = 'asc';
+        }
+
+        usort(
+            $routes,
+            function ($a, $b) use ($sort, $direction) {
+                switch ($sort) {
+                    case 'name':
+                        $first = $a['name'] ?? '';
+                        $second = $b['name'] ?? '';
+                        break;
+
+                    case 'method':
+                        $first = implode(
+                            ',',
+                            $a['methods']
+                        );
+
+                        $second = implode(
+                            ',',
+                            $b['methods']
+                        );
+                        break;
+
+                    case 'controller':
+                        $first = $a['controller'] ?? '';
+                        $second = $b['controller'] ?? '';
+                        break;
+
+                    case 'uri':
+                    default:
+                        $first = $a['uri'] ?? '';
+                        $second = $b['uri'] ?? '';
+                        break;
+                }
+
+                $comparison = strcasecmp(
+                    (string) $first,
+                    (string) $second
+                );
+
+                return $direction === 'desc'
+                    ? -$comparison
+                    : $comparison;
+            }
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Pagination
+        |--------------------------------------------------------------------------
+        */
+
+        $allowedPerPage = [
+            5,
+            10,
+            25,
+            50,
+            100,
+        ];
+
+        $perPage = (int) $request->query(
+            'per_page',
+            10
+        );
+
+        if (!in_array($perPage, $allowedPerPage, true)) {
+            $perPage = 10;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | FIX:
+        | Do NOT use:
+        | LengthAwarePaginator::resolveCurrentPage()
+        |
+        | Read page directly from the request.
+        |--------------------------------------------------------------------------
+        */
+
+        $currentPage = (int) $request->query(
+            'page',
+            1
+        );
+
+        if ($currentPage < 1) {
+            $currentPage = 1;
+        }
+
+        $total = count($routes);
+
+        $items = array_slice(
+            $routes,
+            ($currentPage - 1) * $perPage,
+            $perPage
+        );
+
+        $paginator = new LengthAwarePaginator(
+            $items,
+            $total,
+            $perPage,
+            $currentPage,
+            [
+                'path' => $request->url(),
+                'query' => $request->query(),
+            ]
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Middleware Options
+        |--------------------------------------------------------------------------
+        */
+
+        $middlewareOptions = collect($allRoutes)
+            ->flatMap(
+                fn($route) => $route['middleware']
+            )
+            ->unique()
+            ->sort()
+            ->values();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Controller Options
+        |--------------------------------------------------------------------------
+        */
+
+        $controllerOptions = collect($allRoutes)
+            ->map(
+                fn($route) => $route['controller']
+            )
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Method Statistics
+        |--------------------------------------------------------------------------
+        */
+
+        $methodStatistics = [];
+
+        foreach (
+            [
+                'GET',
+                'POST',
+                'PUT',
+                'PATCH',
+                'DELETE',
+                'OPTIONS',
+                'HEAD',
+            ] as $httpMethod
+        ) {
+            $methodStatistics[$httpMethod] =
+                $this->countRoutesByMethod(
+                    $allRoutes,
+                    $httpMethod
+                );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Return View
+        |--------------------------------------------------------------------------
+        */
+
+        return view('route-list', [
+            'routes' => $paginator,
+
+            'statistics' => $statistics,
+
+            'middlewareOptions' => $middlewareOptions,
+
+            'controllerOptions' => $controllerOptions,
+
+            'duplicateRouteNames' => $duplicateRouteNames,
+
+            'duplicateRouteUris' => $duplicateRouteUris,
+
+            'methodStatistics' => $methodStatistics,
+
+            'sort' => $sort,
+
+            'direction' => $direction,
+
+            'perPage' => $perPage,
+        ]);
+    }
+
+    /**
+     * Export currently filtered routes as CSV.
+     */
+    public function exportCsv(Request $request)
+    {
+        $routes = $this->getFilteredAndSortedRoutes(
+            $request
+        );
+
+        $filename =
+            'routes-' .
+            now()->format('Y-m-d-H-i-s') .
+            '.csv';
+
+        return response()->streamDownload(
+            function () use ($routes) {
+                $handle = fopen('php://output', 'w');
+
+                fputcsv(
+                    $handle,
+                    [
+                        'Method',
+                        'URI',
+                        'Name',
+                        'Action',
+                        'Controller',
+                        'Middleware',
+                        'Domain',
+                        'Parameters',
+                        'Route Type',
+                    ]
+                );
+
+                foreach ($routes as $route) {
+                    fputcsv(
+                        $handle,
+                        [
+                            implode(
+                                ', ',
+                                $route['methods']
+                            ),
+
+                            $route['uri'],
+
+                            $route['name'] ?? '',
+
+                            $route['action'],
+
+                            $route['controller'],
+
+                            implode(
+                                ', ',
+                                $route['middleware']
+                            ),
+
+                            $route['domain'] ?? '',
+
+                            implode(
+                                ', ',
+                                $route['parameters']
+                            ),
+
+                            $route['is_closure']
+                                ? 'Closure'
+                                : 'Controller',
+                        ]
+                    );
+                }
+
+                fclose($handle);
+            },
+            $filename,
+            [
+                'Content-Type' =>
+                'text/csv; charset=UTF-8',
+            ]
+        );
+    }
+
+    /**
+     * Export currently filtered routes as JSON.
+     */
+    public function exportJson(Request $request)
+    {
+        $routes = $this->getFilteredAndSortedRoutes(
+            $request
+        );
+
+        $exportRoutes = collect($routes)
+            ->map(function ($route) {
+                return [
+                    'methods' => $route['methods'],
+                    'uri' => $route['uri'],
+                    'name' => $route['name'],
+                    'action' => $route['action'],
+                    'controller' => $route['controller'],
+                    'middleware' => $route['middleware'],
+                    'domain' => $route['domain'],
+                    'parameters' => $route['parameters'],
+                    'route_type' =>
+                    $route['is_closure']
+                        ? 'Closure'
+                        : 'Controller',
+                ];
+            })
+            ->values();
+
+        $filename =
+            'routes-' .
+            now()->format('Y-m-d-H-i-s') .
+            '.json';
+
+        return response()
+            ->json($exportRoutes)
+            ->withHeaders([
+                'Content-Disposition' =>
+                'attachment; filename="' .
+                    $filename .
+                    '"',
+            ]);
+    }
+
+    /**
+     * Print currently filtered routes.
+     */
+    public function print(Request $request)
+    {
+        $routes = $this->getFilteredAndSortedRoutes(
+            $request
+        );
+
+        return view(
+            'route-print',
+            [
+                'routes' => $routes,
+                'generatedAt' => now(),
+            ]
+        );
+    }
+
+    /**
+     * Route cache manager page.
+     */
+    public function cacheManager()
+    {
+        $cacheFiles = $this->getRouteCacheFiles();
+
+        $cached = !empty($cacheFiles);
+
+        $cacheSize = 0;
+
+        foreach ($cacheFiles as $file) {
+            if (File::exists($file)) {
+                $cacheSize += File::size($file);
+            }
+        }
+
+        $closureRoutes = collect(
+            $this->getFormattedRoutes()
+        )
+            ->filter(
+                fn($route) => $route['is_closure']
+            )
+            ->values();
+
+        return view(
+            'route-cache',
+            [
+                'cached' => $cached,
+
+                'cacheFiles' => $cacheFiles,
+
+                'cacheSize' => $cacheSize,
+
+                'closureRoutes' => $closureRoutes,
+            ]
+        );
+    }
+
+    /**
+     * Clear route cache.
+     */
+    public function clearRouteCache()
+    {
+        $exitCode = Artisan::call(
+            'route:clear'
+        );
+
+        $output = trim(
+            Artisan::output()
+        );
+
+        if ($exitCode === 0) {
+            return redirect()
+                ->route('route-cache')
+                ->with(
+                    'success',
+                    $output !== ''
+                        ? $output
+                        : 'Route cache cleared successfully.'
+                );
+        }
+
+        return redirect()
+            ->route('route-cache')
+            ->with(
+                'error',
+                $output !== ''
+                    ? $output
+                    : 'Unable to clear route cache.'
+            );
+    }
+
+    /**
+     * Create route cache.
+     */
+    public function cacheRoutes()
+    {
+        /*
+        |--------------------------------------------------------------------------
+        | Closure routes cannot be cached.
+        |--------------------------------------------------------------------------
+        */
+
+        $closureRoutes = collect(
+            $this->getFormattedRoutes()
+        )
+            ->filter(
+                fn($route) => $route['is_closure']
+            );
+
+        if ($closureRoutes->isNotEmpty()) {
+            $names = $closureRoutes
+                ->map(
+                    fn($route) => $route['uri']
+                )
+                ->implode(', ');
+
+            return redirect()
+                ->route('route-cache')
+                ->with(
+                    'error',
+                    'Route cache cannot be created because Closure routes exist: ' .
+                        $names .
+                        '. Convert them to controller routes first.'
+                );
+        }
+
+        $exitCode = Artisan::call(
+            'route:cache'
+        );
+
+        $output = trim(
+            Artisan::output()
+        );
+
+        if ($exitCode === 0) {
+            return redirect()
+                ->route('route-cache')
+                ->with(
+                    'success',
+                    $output !== ''
+                        ? $output
+                        : 'Routes cached successfully.'
+                );
+        }
+
+        return redirect()
+            ->route('route-cache')
+            ->with(
+                'error',
+                $output !== ''
+                    ? $output
+                    : 'Unable to cache routes.'
+            );
+    }
+
+    /**
+     * Show route details.
+     */
+    public function show(int $index)
+    {
+        $routes = $this->getFormattedRoutes();
+
+        $route = collect($routes)
+            ->firstWhere(
+                'route_index',
+                $index
+            );
+
+        if (!$route) {
+            abort(
+                404,
+                'Route not found.'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Duplicate Name
+        |--------------------------------------------------------------------------
+        */
+
+        $duplicateNameCount = 0;
+
+        if (!empty($route['name'])) {
+            $duplicateNameCount = collect($routes)
+                ->where(
+                    'name',
+                    $route['name']
+                )
+                ->count();
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Duplicate URI
+        |--------------------------------------------------------------------------
+        */
+
+        $routeKey =
+            implode(
+                '|',
+                $route['methods']
+            )
+            . '|'
+            . $route['uri'];
+
+        $duplicateUriCount = collect($routes)
+            ->filter(function ($item) use ($routeKey) {
+                return implode(
+                    '|',
+                    $item['methods']
+                )
+                    . '|'
+                    . $item['uri']
+                    === $routeKey;
+            })
+            ->count();
+
+        $hasHealthIssue =
+            $duplicateNameCount > 1
+            || $duplicateUriCount > 1;
+
+        return view(
+            'route-details',
+            [
+                'route' => $route,
+
+                'duplicateNameCount' =>
+                $duplicateNameCount,
+
+                'duplicateUriCount' =>
+                $duplicateUriCount,
+
+                'hasHealthIssue' =>
+                $hasHealthIssue,
+            ]
+        );
+    }
+
+    /**
+     * Apply route filters.
+     */
+    protected function applyFilters(
+        array $routes,
+        Request $request,
+        array $duplicateRouteNames,
+        array $duplicateRouteUris
+    ): array {
+        /*
+        |--------------------------------------------------------------------------
+        | Search
         |--------------------------------------------------------------------------
         */
 
@@ -116,26 +727,37 @@ class RouteListController extends Controller
         if ($search !== '') {
             $searchLower = strtolower($search);
 
-            $allRoutes = array_filter(
-                $allRoutes,
+            $routes = array_filter(
+                $routes,
                 function ($route) use ($searchLower) {
-                    return str_contains(
-                        strtolower($route['uri']),
-                        $searchLower
-                    )
-                        || str_contains(
-                            strtolower($route['name'] ?? ''),
+                    return
+                        str_contains(
+                            strtolower($route['uri']),
                             $searchLower
                         )
-                        || str_contains(
-                            strtolower($route['action']),
+                        ||
+                        str_contains(
+                            strtolower(
+                                $route['name'] ?? ''
+                            ),
                             $searchLower
                         )
-                        || str_contains(
-                            strtolower($route['controller']),
+                        ||
+                        str_contains(
+                            strtolower(
+                                $route['action']
+                            ),
                             $searchLower
                         )
-                        || str_contains(
+                        ||
+                        str_contains(
+                            strtolower(
+                                $route['controller']
+                            ),
+                            $searchLower
+                        )
+                        ||
+                        str_contains(
                             strtolower(
                                 implode(
                                     ', ',
@@ -150,7 +772,7 @@ class RouteListController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | HTTP Method Filter
+        | HTTP Method
         |--------------------------------------------------------------------------
         */
 
@@ -168,9 +790,15 @@ class RouteListController extends Controller
             'HEAD',
         ];
 
-        if (in_array($method, $allowedMethods, true)) {
-            $allRoutes = array_filter(
-                $allRoutes,
+        if (
+            in_array(
+                $method,
+                $allowedMethods,
+                true
+            )
+        ) {
+            $routes = array_filter(
+                $routes,
                 function ($route) use ($method) {
                     return in_array(
                         $method,
@@ -179,13 +807,11 @@ class RouteListController extends Controller
                     );
                 }
             );
-        } else {
-            $method = '';
         }
 
         /*
         |--------------------------------------------------------------------------
-        | Middleware Filter
+        | Middleware
         |--------------------------------------------------------------------------
         */
 
@@ -194,8 +820,8 @@ class RouteListController extends Controller
         );
 
         if ($middleware !== '') {
-            $allRoutes = array_filter(
-                $allRoutes,
+            $routes = array_filter(
+                $routes,
                 function ($route) use ($middleware) {
                     return in_array(
                         $middleware,
@@ -208,7 +834,7 @@ class RouteListController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Controller Filter
+        | Controller
         |--------------------------------------------------------------------------
         */
 
@@ -217,11 +843,13 @@ class RouteListController extends Controller
         );
 
         if ($controller !== '') {
-            $allRoutes = array_filter(
-                $allRoutes,
+            $routes = array_filter(
+                $routes,
                 function ($route) use ($controller) {
                     return str_contains(
-                        strtolower($route['controller']),
+                        strtolower(
+                            $route['controller']
+                        ),
                         strtolower($controller)
                     );
                 }
@@ -230,246 +858,243 @@ class RouteListController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Health Filter
+        | Health
         |--------------------------------------------------------------------------
         */
 
         $health = $request->query('health');
 
         if ($health === 'issues') {
-            $allRoutes = array_filter(
-                $allRoutes,
+            $routes = array_filter(
+                $routes,
                 function ($route) use (
                     $duplicateRouteNames,
                     $duplicateRouteUris
                 ) {
                     $duplicateName =
                         !empty($route['name'])
-                        && isset(
+                        &&
+                        isset(
                             $duplicateRouteNames[$route['name']]
                         );
 
                     $uriKey =
-                        implode('|', $route['methods'])
+                        implode(
+                            '|',
+                            $route['methods']
+                        )
                         . '|'
                         . $route['uri'];
 
                     $duplicateUri =
-                        isset($duplicateRouteUris[$uriKey]);
+                        isset(
+                            $duplicateRouteUris[$uriKey]
+                        );
 
-                    return $duplicateName || $duplicateUri;
+                    return
+                        $duplicateName
+                        || $duplicateUri;
                 }
             );
         }
 
         if ($health === 'unnamed') {
-            $allRoutes = array_filter(
-                $allRoutes,
-                fn ($route) =>
-                    !$route['is_closure']
+            $routes = array_filter(
+                $routes,
+                fn($route) =>
+                !$route['is_closure']
                     && empty($route['name'])
             );
         }
 
         if ($health === 'no-middleware') {
-            $allRoutes = array_filter(
-                $allRoutes,
-                fn ($route) =>
-                    empty($route['middleware'])
+            $routes = array_filter(
+                $routes,
+                fn($route) =>
+                empty($route['middleware'])
             );
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Reset Indexes
-        |--------------------------------------------------------------------------
-        */
+        return array_values($routes);
+    }
 
-        $routes = array_values($allRoutes);
+    /**
+     * Get filtered + sorted routes.
+     */
+    protected function getFilteredAndSortedRoutes(
+        Request $request
+    ): array {
+        $allRoutes = $this->getFormattedRoutes();
 
-        /*
-        |--------------------------------------------------------------------------
-        | Middleware Options
-        |--------------------------------------------------------------------------
-        */
+        $duplicateRouteNames = collect($allRoutes)
+            ->filter(fn($route) => !empty($route['name']))
+            ->groupBy('name')
+            ->filter(fn($routes) => $routes->count() > 1)
+            ->map(fn($routes) => $routes->count())
+            ->toArray();
 
-        $middlewareOptions = collect(
-            $this->getFormattedRoutes()
-        )
-            ->flatMap(
-                fn ($route) => $route['middleware']
+        $duplicateRouteUris = collect($allRoutes)
+            ->groupBy(function ($route) {
+                return implode('|', $route['methods'])
+                    . '|'
+                    . $route['uri'];
+            })
+            ->filter(fn($routes) => $routes->count() > 1)
+            ->map(fn($routes) => $routes->count())
+            ->toArray();
+
+        $routes = $this->applyFilters(
+            $allRoutes,
+            $request,
+            $duplicateRouteNames,
+            $duplicateRouteUris
+        );
+
+        $sort = $request->query(
+            'sort',
+            'uri'
+        );
+
+        $direction = strtolower(
+            $request->query(
+                'direction',
+                'asc'
             )
-            ->unique()
-            ->sort()
-            ->values();
+        );
 
-        /*
-        |--------------------------------------------------------------------------
-        | Controller Options
-        |--------------------------------------------------------------------------
-        */
-
-        $controllerOptions = collect(
-            $this->getFormattedRoutes()
-        )
-            ->map(
-                fn ($route) => $route['controller']
-            )
-            ->filter()
-            ->unique()
-            ->sort()
-            ->values();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Method Statistics
-        |--------------------------------------------------------------------------
-        */
-
-        $methodStatistics = [
-            'GET' => $this->countRoutesByMethod(
-                $this->getFormattedRoutes(),
-                'GET'
-            ),
-
-            'POST' => $this->countRoutesByMethod(
-                $this->getFormattedRoutes(),
-                'POST'
-            ),
-
-            'PUT' => $this->countRoutesByMethod(
-                $this->getFormattedRoutes(),
-                'PUT'
-            ),
-
-            'PATCH' => $this->countRoutesByMethod(
-                $this->getFormattedRoutes(),
-                'PATCH'
-            ),
-
-            'DELETE' => $this->countRoutesByMethod(
-                $this->getFormattedRoutes(),
-                'DELETE'
-            ),
-
-            'OPTIONS' => $this->countRoutesByMethod(
-                $this->getFormattedRoutes(),
-                'OPTIONS'
-            ),
-
-            'HEAD' => $this->countRoutesByMethod(
-                $this->getFormattedRoutes(),
-                'HEAD'
-            ),
+        $allowedSorts = [
+            'uri',
+            'name',
+            'method',
+            'controller',
         ];
 
-        return view('route-list', [
-            'routes' => $routes,
-            'statistics' => $statistics,
-            'middlewareOptions' => $middlewareOptions,
-            'controllerOptions' => $controllerOptions,
-            'duplicateRouteNames' => $duplicateRouteNames,
-            'duplicateRouteUris' => $duplicateRouteUris,
-            'methodStatistics' => $methodStatistics,
-        ]);
+        if (!in_array($sort, $allowedSorts, true)) {
+            $sort = 'uri';
+        }
+
+        if (!in_array($direction, ['asc', 'desc'], true)) {
+            $direction = 'asc';
+        }
+
+        usort(
+            $routes,
+            function ($a, $b) use (
+                $sort,
+                $direction
+            ) {
+                switch ($sort) {
+                    case 'name':
+                        $first =
+                            $a['name'] ?? '';
+
+                        $second =
+                            $b['name'] ?? '';
+
+                        break;
+
+                    case 'method':
+                        $first =
+                            implode(
+                                ',',
+                                $a['methods']
+                            );
+
+                        $second =
+                            implode(
+                                ',',
+                                $b['methods']
+                            );
+
+                        break;
+
+                    case 'controller':
+                        $first =
+                            $a['controller'] ?? '';
+
+                        $second =
+                            $b['controller'] ?? '';
+
+                        break;
+
+                    case 'uri':
+                    default:
+                        $first =
+                            $a['uri'] ?? '';
+
+                        $second =
+                            $b['uri'] ?? '';
+
+                        break;
+                }
+
+                $result = strcasecmp(
+                    (string) $first,
+                    (string) $second
+                );
+
+                return $direction === 'desc'
+                    ? -$result
+                    : $result;
+            }
+        );
+
+        return $routes;
     }
 
     /**
-     * Display detailed information about one route.
-     */
-    public function show(int $index)
-    {
-        $routes = $this->getFormattedRoutes();
-
-        if (!isset($routes[$index])) {
-            abort(404, 'Route not found.');
-        }
-
-        $route = $routes[$index];
-
-        /*
-        |--------------------------------------------------------------------------
-        | Duplicate Detection For Detail Page
-        |--------------------------------------------------------------------------
-        */
-
-        $duplicateNameCount = 0;
-
-        if (!empty($route['name'])) {
-            $duplicateNameCount = collect($routes)
-                ->where('name', $route['name'])
-                ->count();
-        }
-
-        $routeKey = implode('|', $route['methods'])
-            . '|'
-            . $route['uri'];
-
-        $duplicateUriCount = collect($routes)
-            ->filter(function ($item) use ($routeKey) {
-                return implode('|', $item['methods'])
-                    . '|'
-                    . $item['uri'] === $routeKey;
-            })
-            ->count();
-
-        $hasHealthIssue =
-            $duplicateNameCount > 1
-            || $duplicateUriCount > 1;
-
-        return view('route-details', [
-            'route' => $route,
-            'duplicateNameCount' => $duplicateNameCount,
-            'duplicateUriCount' => $duplicateUriCount,
-            'hasHealthIssue' => $hasHealthIssue,
-        ]);
-    }
-
-    /**
-     * Convert Laravel RouteCollection into
-     * an easy-to-use array for the UI.
+     * Convert Laravel RouteCollection into UI array.
      */
     protected function getFormattedRoutes(): array
     {
         $routes = [];
 
-        foreach (Route::getRoutes() as $route) {
+        foreach (
+            Route::getRoutes()
+            as $index => $route
+        ) {
             $action = $route->getAction();
 
-            $controller = $this->getControllerName(
-                $action
-            );
+            $controller =
+                $this->getControllerName(
+                    $action
+                );
 
             $routes[] = [
-                'methods' => $route->methods(),
+                'route_index' => $index,
 
-                'uri' => $route->uri(),
+                'methods' =>
+                $route->methods(),
 
-                'name' => $route->getName(),
+                'uri' =>
+                $route->uri(),
 
-                'action' => $this->formatAction(
+                'name' =>
+                $route->getName(),
+
+                'action' =>
+                $this->formatAction(
                     $action
                 ),
 
-                'controller' => $controller,
+                'controller' =>
+                $controller,
 
-                'middleware' => $route->gatherMiddleware(),
+                'middleware' =>
+                $route->gatherMiddleware(),
 
-                'domain' => $route->getDomain(),
+                'domain' =>
+                $route->getDomain(),
 
-                'parameters' => $route->parameterNames(),
+                'parameters' =>
+                $route->parameterNames(),
 
-                'is_closure' => $this->isClosureRoute(
+                'is_closure' =>
+                $this->isClosureRoute(
                     $action
                 ),
             ];
         }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Sort Routes Alphabetically
-        |--------------------------------------------------------------------------
-        */
 
         usort(
             $routes,
@@ -485,27 +1110,35 @@ class RouteListController extends Controller
     }
 
     /**
-     * Format the route action.
+     * Format route action.
      */
-    protected function formatAction(array $action): string
-    {
+    protected function formatAction(
+        array $action
+    ): string {
         if (
             isset($action['controller'])
-            && is_string($action['controller'])
+            &&
+            is_string(
+                $action['controller']
+            )
         ) {
             return $action['controller'];
         }
 
         if (
             isset($action['uses'])
-            && is_string($action['uses'])
+            &&
+            is_string(
+                $action['uses']
+            )
         ) {
             return $action['uses'];
         }
 
         if (
             isset($action['uses'])
-            && $action['uses'] instanceof \Closure
+            &&
+            $action['uses'] instanceof \Closure
         ) {
             return 'Closure';
         }
@@ -514,18 +1147,31 @@ class RouteListController extends Controller
     }
 
     /**
-     * Get the controller class name.
+     * Get controller name.
      */
-    protected function getControllerName(array $action): string
-    {
+    protected function getControllerName(
+        array $action
+    ): string {
         if (
             isset($action['controller'])
-            && is_string($action['controller'])
+            &&
+            is_string(
+                $action['controller']
+            )
         ) {
-            $controller = $action['controller'];
+            $controller =
+                $action['controller'];
 
-            if (str_contains($controller, '@')) {
-                return explode('@', $controller)[0];
+            if (
+                str_contains(
+                    $controller,
+                    '@'
+                )
+            ) {
+                return explode(
+                    '@',
+                    $controller
+                )[0];
             }
 
             return $controller;
@@ -533,8 +1179,15 @@ class RouteListController extends Controller
 
         if (
             isset($action['uses'])
-            && is_string($action['uses'])
-            && str_contains($action['uses'], '@')
+            &&
+            is_string(
+                $action['uses']
+            )
+            &&
+            str_contains(
+                $action['uses'],
+                '@'
+            )
         ) {
             return explode(
                 '@',
@@ -544,7 +1197,8 @@ class RouteListController extends Controller
 
         if (
             isset($action['uses'])
-            && $action['uses'] instanceof \Closure
+            &&
+            $action['uses'] instanceof \Closure
         ) {
             return 'Closure';
         }
@@ -553,16 +1207,18 @@ class RouteListController extends Controller
     }
 
     /**
-     * Determine whether a route uses a Closure.
+     * Determine whether route uses Closure.
      */
-    protected function isClosureRoute(array $action): bool
-    {
+    protected function isClosureRoute(
+        array $action
+    ): bool {
         return isset($action['uses'])
-            && $action['uses'] instanceof \Closure;
+            &&
+            $action['uses'] instanceof \Closure;
     }
 
     /**
-     * Count routes by one HTTP method.
+     * Count routes by HTTP method.
      */
     protected function countRoutesByMethod(
         array $routes,
@@ -570,18 +1226,18 @@ class RouteListController extends Controller
     ): int {
         return collect($routes)
             ->filter(
-                fn ($route) =>
-                    in_array(
-                        $method,
-                        $route['methods'],
-                        true
-                    )
+                fn($route) =>
+                in_array(
+                    $method,
+                    $route['methods'],
+                    true
+                )
             )
             ->count();
     }
 
     /**
-     * Count routes by multiple HTTP methods.
+     * Count routes by multiple methods.
      */
     protected function countRoutesByMethods(
         array $routes,
@@ -590,11 +1246,23 @@ class RouteListController extends Controller
         return collect($routes)
             ->filter(
                 function ($route) use ($methods) {
-                    return collect($route['methods'])
+                    return collect(
+                        $route['methods']
+                    )
                         ->intersect($methods)
                         ->isNotEmpty();
                 }
             )
             ->count();
+    }
+
+    /**
+     * Get route cache files.
+     */
+    protected function getRouteCacheFiles(): array
+    {
+        return File::glob(
+            base_path('bootstrap/cache/routes-*.php')
+        );
     }
 }

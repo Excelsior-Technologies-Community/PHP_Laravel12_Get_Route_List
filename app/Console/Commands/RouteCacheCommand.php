@@ -8,59 +8,177 @@ use Illuminate\Support\Facades\File;
 
 class RouteCacheCommand extends Command
 {
-    protected $signature = 'route:cache-custom {--force : Force route caching even if in production mode}';
+    protected $signature = 'route:cache-custom';
 
-    protected $description = 'Clear, cache, and verify Laravel routes with detailed output';
+    protected $description = 'Clear, cache and verify Laravel routes';
 
     public function handle(): int
     {
-        $this->info('=== Custom Route Cache Command ===');
+        $this->info('==========================================');
+        $this->info('       CUSTOM ROUTE CACHE MANAGER');
+        $this->info('==========================================');
         $this->newLine();
 
-        $this->info('Checking current route cache status...');
-        $cachedRoutesPath = base_path('bootstrap/cache/routes-vui.php');
+        /*
+        |--------------------------------------------------------------------------
+        | Current cache status
+        |--------------------------------------------------------------------------
+        */
 
-        if (File::exists($cachedRoutesPath)) {
-            $this->warn('Route cache already exists.');
+        $cachedRoutes = $this->getCachedRouteFiles();
+
+        if (!empty($cachedRoutes)) {
+            $this->info('Route cache status: ACTIVE');
+
+            foreach ($cachedRoutes as $file) {
+                $this->line(
+                    'Cache file: ' . $file
+                );
+
+                $this->line(
+                    'Size: ' . File::size($file) . ' bytes'
+                );
+            }
         } else {
-            $this->info('No existing route cache found.');
+            $this->warn('Route cache status: NOT CACHED');
         }
+
         $this->newLine();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Clear existing cache
+        |--------------------------------------------------------------------------
+        */
 
         $this->info('Clearing existing route cache...');
-        Artisan::call('route:clear');
-        $clearOutput = Artisan::output();
-        $this->line(trim($clearOutput));
-        $this->newLine();
 
-        $this->info('Caching routes...');
-        Artisan::call('route:cache');
-        $cacheOutput = Artisan::output();
-        $this->line(trim($cacheOutput));
-        $this->newLine();
+        $clearExitCode = Artisan::call('route:clear');
 
-        if (File::exists($cachedRoutesPath)) {
-            $size = File::size($cachedRoutesPath);
-            $this->info("Route cache written successfully. Size: {$size} bytes");
-        } else {
-            $this->error('Failed to create route cache file.');
+        $clearOutput = trim(Artisan::output());
+
+        if ($clearOutput !== '') {
+            $this->line($clearOutput);
         }
+
+        if ($clearExitCode !== Command::SUCCESS) {
+            $this->error('Failed to clear route cache.');
+
+            return self::FAILURE;
+        }
+
         $this->newLine();
 
-        $this->info('Verifying cached routes...');
-        Artisan::call('route:list');
+        /*
+        |--------------------------------------------------------------------------
+        | Cache routes
+        |--------------------------------------------------------------------------
+        */
+
+        $this->info('Creating route cache...');
+
+        $cacheExitCode = Artisan::call('route:cache');
+
+        $cacheOutput = trim(Artisan::output());
+
+        if ($cacheOutput !== '') {
+            $this->line($cacheOutput);
+        }
+
+        if ($cacheExitCode !== Command::SUCCESS) {
+            $this->error('Failed to create route cache.');
+
+            return self::FAILURE;
+        }
+
+        $this->newLine();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Verify
+        |--------------------------------------------------------------------------
+        */
+
+        $cachedRoutes = $this->getCachedRouteFiles();
+
+        if (!empty($cachedRoutes)) {
+            $this->info('Route cache created successfully.');
+
+            foreach ($cachedRoutes as $file) {
+                $this->line(
+                    'Cache file: ' . $file
+                );
+
+                $this->line(
+                    'Size: ' . File::size($file) . ' bytes'
+                );
+            }
+        } else {
+            $this->error(
+                'Route cache file was not found after caching.'
+            );
+
+            return self::FAILURE;
+        }
+
+        $this->newLine();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Route verification
+        |--------------------------------------------------------------------------
+        */
+
+        $this->info('Verifying registered routes...');
+
+        $listExitCode = Artisan::call('route:list');
+
+        if ($listExitCode !== Command::SUCCESS) {
+            $this->error('Route verification failed.');
+
+            return self::FAILURE;
+        }
+
         $listOutput = Artisan::output();
-        $lines = explode("\n", trim($listOutput));
+
+        $lines = explode(
+            PHP_EOL,
+            trim($listOutput)
+        );
+
         $routeCount = 0;
+
         foreach ($lines as $line) {
-            if (preg_match('/^\s*(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+/', $line)) {
+            if (
+                preg_match(
+                    '/^\s*(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)(\||\s+)/',
+                    $line
+                )
+            ) {
                 $routeCount++;
             }
         }
-        $this->info("Verification complete: {$routeCount} routes detected.");
+
+        $this->info(
+            "Verification complete: {$routeCount} routes detected."
+        );
+
         $this->newLine();
 
-        $this->info('=== Route cache operation completed successfully ===');
+        $this->info(
+            'Route cache operation completed successfully.'
+        );
+
         return self::SUCCESS;
+    }
+
+    /**
+     * Find Laravel route cache files.
+     */
+    protected function getCachedRouteFiles(): array
+    {
+        return File::glob(
+            base_path('bootstrap/cache/routes-*.php')
+        );
     }
 }
